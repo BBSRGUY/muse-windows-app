@@ -1,0 +1,74 @@
+{
+  "author": "BBSRguy",
+  "bugs": {
+    "url": "https://github.com/BBSRguy/muse-windows-app/issues"
+  },
+  "build": {
+    "appId": "com.bbsrguy.muse-windows",
+    "copyright": "Copyright \u00a9 2026 BBSRguy. Unofficial app \u2014 not affiliated with, endorsed by, or sponsored by Meta.",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "quick.html",
+      "assets/**/*",
+      "package.json"
+    ],
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "oneClick": false,
+      "shortcutName": "Muse"
+    },
+    "productName": "Muse",
+    "publish": {
+      "owner": "BBSRguy",
+      "provider": "github",
+      "repo": "muse-windows-app"
+    },
+    "win": {
+      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}",
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "nsis"
+        },
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "zip"
+        }
+      ]
+    }
+  },
+  "description": "Unofficial open-source Windows desktop app for Muse \u2014 Meta's personal AI agent. Wraps muse.ai in a native window with tray, quick chat (Alt+Space) and notifications.",
+  "devDependencies": {
+    "electron": "^36.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "homepage": "https://github.com/BBSRguy/muse-windows-app#readme",
+  "license": "MIT",
+  "main": "main.js",
+  "name": "muse-windows-app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BBSRguy/muse-windows-app.git"
+  },
+  "scripts": {
+    "dev": "electron . --dev",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win --x64",
+    "dist:win:arm64": "electron-builder --win --arm64",
+    "pack:win": "electron-builder --win --x64 --dir",
+    "start": "electron .",
+    "icons": "python scripts/generate-icon.py"
+  },
+  "version": "0.1.0"
+}
