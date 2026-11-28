@@ -7,17 +7,25 @@
  * the web app a desktop home: a window, a tray icon, and Alt+Space
  * quick chat, like the official Mac app's Option-Space.
  *
+ * v0.2.0 adds Local Files: the user picks files/folders in the Windows
+ * picker, and only those can be read — see local-files.js for the
+ * security model. Nothing is uploaded on its own; a file reaches Muse
+ * only when the user clicks Send to Muse. The remote muse.ai page
+ * itself gets no file access.
+ *
  * Not affiliated with, endorsed by, or sponsored by Meta.
  */
-const { app, BrowserWindow, Tray, Menu, nativeImage, globalShortcut, shell, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, globalShortcut, shell, ipcMain, dialog, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const localFiles = require('./local-files');
 
 const MUSE_URL = 'https://muse.ai';
 const ALLOWED_HOSTS = new Set(['muse.ai', 'www.muse.ai', 'ai.meta.com', 'www.meta.com', 'meta.com', 'accountscenter.facebook.com', 'www.facebook.com', 'facebook.com']);
 
 let mainWindow = null;
 let quickWindow = null;
+let localFilesWindow = null;
 let tray = null;
 let isQuitting = false;
 
@@ -148,6 +156,72 @@ function showMainWindow() {
   mainWindow.focus();
 }
 
+function createLocalFilesWindow() {
+  if (localFilesWindow) {
+    localFilesWindow.show();
+    localFilesWindow.focus();
+    return localFilesWindow;
+  }
+  localFilesWindow = new BrowserWindow({
+    width: 900,
+    height: 700,
+    minWidth: 700,
+    minHeight: 500,
+    title: 'Muse — Local Files',
+    backgroundColor: '#0f0f0f',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: true,
+    },
+  });
+  localFilesWindow.loadFile(path.join(__dirname, 'local-files.html'));
+  localFilesWindow.on('closed', () => { localFilesWindow = null; });
+  return localFilesWindow;
+}
+
+async function pickFilesToShare() {
+  const win = mainWindow || localFilesWindow;
+  const res = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
+  if (res.canceled) return [];
+  const shared = [];
+  for (const f of res.filePaths) {
+    localFiles.addAllowed(path.dirname(f));
+    shared.push(f);
+  }
+  return shared;
+}
+
+async function pickFolderToShare() {
+  const win = mainWindow || localFilesWindow;
+  const res = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+  if (res.canceled || !res.filePaths.length) return null;
+  localFiles.addAllowed(res.filePaths[0]);
+  return res.filePaths[0];
+}
+
+// Send to Muse: copy the file's text to the clipboard and focus the chat.
+// The user pastes with Ctrl+V. Nothing is sent over the network by the app.
+async function sendFileToMuse(file) {
+  const f = localFiles.readTextFile(file);
+  const wrapped = `File: ${f.name} (${f.path})\n\`\`\`\n${f.content}\n\`\`\``;
+  clipboard.writeText(wrapped);
+  showMainWindow();
+  return { message: `Copied ${f.name} to the clipboard — paste with Ctrl+V in the Muse chat.` };
+}
+
+function registerLocalFilesIpc() {
+  ipcMain.handle('muse:local-files:list-allowed', () => localFiles.loadAllowed());
+  ipcMain.handle('muse:local-files:pick-files', async () => pickFilesToShare());
+  ipcMain.handle('muse:local-files:pick-folder', async () => pickFolderToShare());
+  ipcMain.handle('muse:local-files:revoke', (_e, p) => localFiles.removeAllowed(p));
+  ipcMain.handle('muse:local-files:list', (_e, dir) => localFiles.listDirectory(dir));
+  ipcMain.handle('muse:local-files:read', (_e, file) => localFiles.readTextFile(file));
+  ipcMain.handle('muse:local-files:send', async (_e, file) => sendFileToMuse(file));
+}
+
 function createTray() {
   const iconPath = path.join(__dirname, 'assets', 'icon.png');
   const icon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 }) : nativeImage.createEmpty();
@@ -156,6 +230,7 @@ function createTray() {
   const menu = Menu.buildFromTemplate([
     { label: 'Open Muse', click: showMainWindow },
     { label: 'Quick Chat (Alt+Space)', click: toggleQuickChat },
+    { label: 'Local Files…', click: createLocalFilesWindow },
     { type: 'separator' },
     { label: 'Open muse.ai in browser', click: () => shell.openExternal(MUSE_URL) },
     { label: 'Run at startup', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin, click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }) },
@@ -172,6 +247,9 @@ function buildMenu() {
       label: 'File',
       submenu: [
         { label: 'Quick Chat', accelerator: 'Alt+Space', click: toggleQuickChat },
+        { label: 'Local Files…', accelerator: 'CmdOrCtrl+Shift+L', click: createLocalFilesWindow },
+        { label: 'Share files with Muse…', click: async () => { await pickFilesToShare(); createLocalFilesWindow(); } },
+        { label: 'Share a folder with Muse…', click: async () => { await pickFolderToShare(); createLocalFilesWindow(); } },
         { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => mainWindow && mainWindow.reload() },
         { type: 'separator' },
         { label: 'Quit', accelerator: 'CmdOrCtrl+Q', click: () => { isQuitting = true; app.quit(); } },
@@ -191,7 +269,7 @@ function buildMenu() {
     {
       label: 'Help',
       submenu: [
-        { label: 'About Muse for Windows', click: () => dialog.showMessageBox({ type: 'info', title: 'Muse for Windows', message: 'Muse for Windows v' + app.getVersion(), detail: 'Unofficial open-source wrapper for muse.ai.\nNot affiliated with, endorsed by, or sponsored by Meta.\n\nMuse runs in Meta\'s cloud — this app just gives it a desktop window, tray icon and quick chat.' }) },
+        { label: 'About Muse for Windows', click: () => dialog.showMessageBox({ type: 'info', title: 'Muse for Windows', message: 'Muse for Windows v' + app.getVersion(), detail: 'Unofficial open-source wrapper for muse.ai.\nNot affiliated with, endorsed by, or sponsored by Meta.\n\nMuse runs in Meta\'s cloud — this app just gives it a desktop window, tray icon, quick chat, and user-granted Local Files. Local Files never uploads on its own.' }) },
         { label: 'Report an issue on GitHub', click: () => shell.openExternal('https://github.com/BBSRguy/muse-windows-app/issues') },
         { label: 'Open muse.ai', click: () => shell.openExternal(MUSE_URL) },
       ],
@@ -205,6 +283,8 @@ app.whenReady().then(() => {
   if (!app.requestSingleInstanceLock()) { app.quit(); return; }
   app.on('second-instance', showMainWindow);
 
+  localFiles.init(app);
+  registerLocalFilesIpc();
   createMainWindow();
   createTray();
   buildMenu();
