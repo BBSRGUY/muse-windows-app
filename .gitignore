@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+# Icons are generated, not stored in git — see scripts/generate-icon.py
+assets/icon.png
+assets/icon.ico
+*.log
+.DS_Store
+Thumbs.db
