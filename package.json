@@ -12,6 +12,9 @@
     "files": [
       "main.js",
       "preload.js",
+      "local-files.js",
+      "local-files.html",
+      "local-files-renderer.js",
       "quick.html",
       "assets/**/*",
       "package.json"
@@ -48,7 +51,7 @@
       ]
     }
   },
-  "description": "Unofficial open-source Windows desktop app for Muse \u2014 Meta's personal AI agent. Wraps muse.ai in a native window with tray, quick chat (Alt+Space) and notifications.",
+  "description": "Unofficial open-source Windows desktop app for Muse \u2014 Meta's personal AI agent. Wraps muse.ai in a native window with tray, quick chat (Alt+Space) and user-granted Local Files access.",
   "devDependencies": {
     "electron": "^36.0.0",
     "electron-builder": "^26.0.12"
@@ -70,5 +73,5 @@
     "start": "electron .",
     "icons": "python scripts/generate-icon.py"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }
