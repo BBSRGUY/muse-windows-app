@@ -16,17 +16,46 @@ function fmtSize(n) {
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
+// Preview / Send to Muse buttons, used in both the grants list and folder view.
+function bindFileButtons(root) {
+  root.querySelectorAll('[data-preview]').forEach((b) => b.onclick = async () => {
+    try {
+      const f = await api.readTextFile(b.dataset.preview);
+      $('preview').innerHTML = '<h3 style="font-size:14px">' + esc(f.name) + '</h3><pre>' + esc(f.content.slice(0, 8000)) + '</pre>';
+    } catch (e) { setStatus(e.message || String(e), true); }
+  });
+  root.querySelectorAll('[data-send]').forEach((b) => b.onclick = async () => {
+    try {
+      const r = await api.sendToMuse(b.dataset.send);
+      setStatus(r.message);
+    } catch (e) { setStatus(e.message || String(e), true); }
+  });
+}
+
+function isSameOrInside(p, root) {
+  const norm = (s) => s.replace(/[\\/]+$/, '').toLowerCase();
+  const a = norm(p), r = norm(root);
+  return a === r || a.startsWith(r + '\\') || a.startsWith(r + '/');
+}
+
 async function renderGrants() {
   if (!api) return;
   const list = await api.listAllowed();
   const box = $('grants');
-  if (!list.length) { box.innerHTML = '<span class="muted">Nothing shared yet.</span>'; return; }
-  box.innerHTML = list.map((p) => `<div class="grant"><span>${esc(p)}</span><span><button data-open="${esc(p)}">Open</button> <button data-revoke="${esc(p)}">Revoke</button></span></div>`).join('');
+  if (!list.length) { box.innerHTML = '<span class="muted">Nothing shared yet. Shared files and folders are forgotten when Muse quits.</span>'; return; }
+  box.innerHTML = list.map((g) => {
+    const p = esc(g.path);
+    const actions = g.isDirectory
+      ? `<button data-open="${p}">Open</button>`
+      : `<button data-send="${p}">Send to Muse</button> <button data-preview="${p}">Preview</button>`;
+    return `<div class="grant"><span>${g.isDirectory ? '📁 ' : '📄 '}${p}</span><span>${actions} <button data-revoke="${p}">Revoke</button></span></div>`;
+  }).join('');
   box.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => openDir(b.dataset.open));
+  bindFileButtons(box);
   box.querySelectorAll('[data-revoke]').forEach((b) => b.onclick = async () => {
     await api.revoke(b.dataset.revoke);
     setStatus('Revoked: ' + b.dataset.revoke);
-    if (currentDir === b.dataset.revoke) currentDir = null;
+    if (currentDir && isSameOrInside(currentDir, b.dataset.revoke)) { currentDir = null; $('preview').innerHTML = ''; }
     renderGrants(); renderList();
   });
 }
@@ -43,25 +72,15 @@ async function renderList() {
     $('crumbs').innerHTML = 'Folder: ' + esc(res.path);
     const rows = res.entries.map((e) => `<tr><td>${e.isDirectory ? '📁 ' : ''}${esc(e.name)}</td><td class="muted">${e.isDirectory ? '' : fmtSize(e.size)}</td><td class="actions">${e.isDirectory ? `<button data-dir="${esc(e.path)}">Open</button>` : `<button data-send="${esc(e.path)}">Send to Muse</button> <button data-preview="${esc(e.path)}">Preview</button>`}</td></tr>`).join('');
     $('list').innerHTML = rows || '<tr><td colspan="3" class="muted">Empty folder.</td></tr>';
-    document.querySelectorAll('[data-dir]').forEach((b) => b.onclick = () => openDir(b.dataset.dir));
-    document.querySelectorAll('[data-preview]').forEach((b) => b.onclick = async () => {
-      try {
-        const f = await api.readTextFile(b.dataset.preview);
-        $('preview').innerHTML = '<h3 style="font-size:14px">' + esc(f.name) + '</h3><pre>' + esc(f.content.slice(0, 8000)) + '</pre>';
-      } catch (e) { setStatus(e.message || String(e), true); }
-    });
-    document.querySelectorAll('[data-send]').forEach((b) => b.onclick = async () => {
-      try {
-        const r = await api.sendToMuse(b.dataset.send);
-        setStatus(r.message);
-      } catch (e) { setStatus(e.message || String(e), true); }
-    });
+    const list = $('list');
+    list.querySelectorAll('[data-dir]').forEach((b) => b.onclick = () => openDir(b.dataset.dir));
+    bindFileButtons(list);
   } catch (e) { setStatus(e.message || String(e), true); }
 }
 
 $('pickFiles').onclick = async () => {
   const picked = await api.pickFiles();
-  if (picked && picked.length) { setStatus('Shared ' + picked.length + ' file(s).'); await renderGrants(); if (picked.length === 1) await openDir(picked[0].replace(/[^/\\]+$/, '')); }
+  if (picked && picked.length) { setStatus('Shared ' + picked.length + ' file(s) — only those files, not their folder.'); await renderGrants(); }
 };
 $('pickFolder').onclick = async () => {
   const dir = await api.pickFolder();

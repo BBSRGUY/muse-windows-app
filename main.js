@@ -57,6 +57,32 @@ function isAllowedUrl(url) {
   }
 }
 
+// Hand only web links to the default browser. A remote page must not be
+// able to launch file:, ms-*: or other protocol handlers through the app.
+function openExternalSafe(url) {
+  try {
+    const { protocol } = new URL(url);
+    if (protocol === 'https:' || protocol === 'http:') shell.openExternal(url);
+  } catch { /* not a URL — ignore */ }
+}
+
+// Keep Muse navigation in-app; everything else opens in the default browser.
+// Applied to every window that loads muse.ai, and to any popup it opens.
+function guardNavigation(contents) {
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedUrl(url)) return { action: 'allow' };
+    openExternalSafe(url);
+    return { action: 'deny' };
+  });
+  contents.on('will-navigate', (e, url) => {
+    if (!isAllowedUrl(url)) {
+      e.preventDefault();
+      openExternalSafe(url);
+    }
+  });
+  contents.on('did-create-window', (child) => guardNavigation(child.webContents));
+}
+
 function createMainWindow() {
   const saved = loadWindowState();
   mainWindow = new BrowserWindow({
@@ -73,26 +99,14 @@ function createMainWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       spellcheck: true,
     },
   });
   if (saved.isMaximized) mainWindow.maximize();
 
+  guardNavigation(mainWindow.webContents);
   mainWindow.loadURL(MUSE_URL);
-
-  // Keep Muse navigation in-app; everything else opens in the default browser.
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedUrl(url)) return { action: 'allow' };
-    shell.openExternal(url);
-    return { action: 'deny' };
-  });
-  mainWindow.webContents.on('will-navigate', (e, url) => {
-    if (!isAllowedUrl(url)) {
-      e.preventDefault();
-      shell.openExternal(url);
-    }
-  });
 
   mainWindow.on('close', (e) => {
     if (!isQuitting) {
@@ -125,15 +139,14 @@ function createQuickWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       spellcheck: true,
     },
   });
+  // setWindowOpenHandler lives on webContents, not BrowserWindow; calling it
+  // on the window threw on the first Alt+Space and left Quick Chat unguarded.
+  guardNavigation(quickWindow.webContents);
   quickWindow.loadURL(MUSE_URL);
-  quickWindow.setWindowOpenHandler(({ url }) => {
-    if (isAllowedUrl(url)) return { action: 'allow' };
-    shell.openExternal(url);
-    return { action: 'deny' };
-  });
   quickWindow.on('blur', () => { if (quickWindow) quickWindow.hide(); });
   quickWindow.on('closed', () => { quickWindow = null; });
   return quickWindow;
@@ -171,12 +184,17 @@ function createLocalFilesWindow() {
     backgroundColor: '#0f0f0f',
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      // The only window that gets the Local Files bridge.
+      preload: path.join(__dirname, 'preload-local-files.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       spellcheck: true,
     },
   });
+  // This window shows only the local page; never let it navigate away.
+  localFilesWindow.webContents.setWindowOpenHandler(({ url }) => { openExternalSafe(url); return { action: 'deny' }; });
+  localFilesWindow.webContents.on('will-navigate', (e) => e.preventDefault());
   localFilesWindow.loadFile(path.join(__dirname, 'local-files.html'));
   localFilesWindow.on('closed', () => { localFilesWindow = null; });
   return localFilesWindow;
@@ -186,12 +204,9 @@ async function pickFilesToShare() {
   const win = mainWindow || localFilesWindow;
   const res = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
   if (res.canceled) return [];
-  const shared = [];
-  for (const f of res.filePaths) {
-    localFiles.addAllowed(path.dirname(f));
-    shared.push(f);
-  }
-  return shared;
+  // Share exactly the files picked — not the folder they sit in.
+  for (const f of res.filePaths) localFiles.addAllowed(f);
+  return res.filePaths;
 }
 
 async function pickFolderToShare() {
@@ -212,14 +227,33 @@ async function sendFileToMuse(file) {
   return { message: `Copied ${f.name} to the clipboard — paste with Ctrl+V in the Muse chat.` };
 }
 
+// Local Files requests are honoured only from the app's own Local Files
+// window showing its local page. muse.ai (main window, Quick Chat, popups)
+// is refused even if it somehow sends on these channels.
+function isFromLocalFilesWindow(e) {
+  return !!localFilesWindow
+    && !localFilesWindow.isDestroyed()
+    && e.sender === localFilesWindow.webContents
+    && !!e.senderFrame
+    && e.senderFrame === e.sender.mainFrame
+    && e.senderFrame.url.startsWith('file:');
+}
+
+function handleLocalFiles(channel, fn) {
+  ipcMain.handle(channel, (e, ...args) => {
+    if (!isFromLocalFilesWindow(e)) throw new Error('Local Files is only available in the Local Files window.');
+    return fn(...args);
+  });
+}
+
 function registerLocalFilesIpc() {
-  ipcMain.handle('muse:local-files:list-allowed', () => localFiles.loadAllowed());
-  ipcMain.handle('muse:local-files:pick-files', async () => pickFilesToShare());
-  ipcMain.handle('muse:local-files:pick-folder', async () => pickFolderToShare());
-  ipcMain.handle('muse:local-files:revoke', (_e, p) => localFiles.removeAllowed(p));
-  ipcMain.handle('muse:local-files:list', (_e, dir) => localFiles.listDirectory(dir));
-  ipcMain.handle('muse:local-files:read', (_e, file) => localFiles.readTextFile(file));
-  ipcMain.handle('muse:local-files:send', async (_e, file) => sendFileToMuse(file));
+  handleLocalFiles('muse:local-files:list-allowed', () => localFiles.listAllowed());
+  handleLocalFiles('muse:local-files:pick-files', () => pickFilesToShare());
+  handleLocalFiles('muse:local-files:pick-folder', () => pickFolderToShare());
+  handleLocalFiles('muse:local-files:revoke', (p) => localFiles.removeAllowed(p));
+  handleLocalFiles('muse:local-files:list', (dir) => localFiles.listDirectory(dir));
+  handleLocalFiles('muse:local-files:read', (file) => localFiles.readTextFile(file));
+  handleLocalFiles('muse:local-files:send', (file) => sendFileToMuse(file));
 }
 
 function createTray() {

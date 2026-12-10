@@ -12,6 +12,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "preload-local-files.js",
       "local-files.js",
       "local-files.html",
       "local-files-renderer.js",
@@ -71,7 +72,8 @@
     "dist:win:arm64": "electron-builder --win --arm64",
     "pack:win": "electron-builder --win --x64 --dir",
     "start": "electron .",
-    "icons": "python scripts/generate-icon.py"
+    "icons": "python scripts/generate-icon.py",
+    "test": "node --test \"test/*.test.js\""
   },
-  "version": "0.2.0"
+  "version": "0.2.1"
 }
